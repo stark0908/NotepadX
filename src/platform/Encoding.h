@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -23,8 +24,8 @@ struct DetectedEncoding {
 class Encoding {
 public:
     static DetectedEncoding detect(std::string_view rawData);
-    static std::string toUtf8(std::string_view rawData, EncodingType type);
-    static std::string fromUtf8(std::string_view utf8Data, EncodingType type);
+    static std::optional<std::string> toUtf8(std::string_view rawData, EncodingType type);
+    static std::optional<std::string> fromUtf8(std::string_view utf8Data, EncodingType type);
     static bool isValidUtf8(std::string_view data);
 };
 

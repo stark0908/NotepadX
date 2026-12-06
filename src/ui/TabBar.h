@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace notepadx {
@@ -18,14 +19,14 @@ public:
     using NewTabCallback = std::function<void()>;
 
     TabBar();
-    ~TabBar() = default;
+    ~TabBar();
 
     TabBar(const TabBar&) = delete;
     TabBar& operator=(const TabBar&) = delete;
 
     [[nodiscard]] GtkWidget* widget() const noexcept { return notebook_; }
 
-    void addTab(Document* doc, GtkWidget* pageWidget);
+    void addTab(Document* doc, GtkWidget* pageWidget, bool activate = true, int position = -1);
     void removeTab(int pageIndex);
     void updateTabTitle(int pageIndex, const std::string& overrideTitle = {}, const std::string& tooltip = {});
 
@@ -49,11 +50,15 @@ private:
         GtkWidget* labelWidget{nullptr};
         GtkWidget* closeBtn{nullptr};
         GtkWidget* tabBox{nullptr};
+        std::string title;
+        std::string tooltip;
     };
 
     GtkWidget* createTabHeader(Document* doc, TabData& data);
     void showContextMenu(GdkEventButton* event, int pageIndex);
     void showTabListMenu(GtkWidget* anchorBtn);
+    void updateIndices(size_t start, size_t end);
+    [[nodiscard]] int indexOfId(const char* id) const;
 
     static void onSwitchPage(GtkNotebook* notebook, GtkWidget* page, guint pageNum, gpointer userData);
     static gboolean onTabButtonPress(GtkWidget* widget, GdkEventButton* event, gpointer userData);
@@ -61,6 +66,13 @@ private:
 
     GtkWidget* notebook_{nullptr};
     std::vector<TabData> tabs_;
+    std::unordered_map<std::string, size_t> indices_;
+    GtkWidget* contextMenu_{nullptr};
+    std::string contextTabId_;
+    GtkWidget* tabListMenu_{nullptr};
+    bool tabListDirty_{true};
+    std::unordered_map<std::string, GtkWidget*> tabListItems_;
+    std::string tabListActiveId_;
 
     TabChangedCallback tabChangedCb_{nullptr};
     TabCloseCallback tabCloseCb_{nullptr};

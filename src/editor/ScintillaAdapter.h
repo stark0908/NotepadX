@@ -10,6 +10,11 @@
 
 namespace notepadx {
 
+struct TextInstallTiming {
+    double insertionMs{0};
+    double otherMessagesMs{0};
+};
+
 class ScintillaAdapter {
 public:
     using NotificationCallback = std::function<void(const SCNotification*)>;
@@ -27,7 +32,7 @@ public:
 
     sptr_t send(unsigned int msg, uptr_t wParam = 0, sptr_t lParam = 0) const;
 
-    void setText(std::string_view text);
+    void setText(std::string_view text, TextInstallTiming* timing = nullptr);
     [[nodiscard]] std::string getText() const;
     [[nodiscard]] size_t getLength() const;
 
@@ -56,6 +61,7 @@ private:
 
     GtkWidget* widget_{nullptr};
     NotificationCallback notificationCb_{nullptr};
+    bool lineNumbersVisible_{false};
     int cachedDigits_{-1};
 };
 

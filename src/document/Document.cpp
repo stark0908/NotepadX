@@ -1,11 +1,17 @@
 #include "document/Document.h"
 
+#include <atomic>
 #include <filesystem>
 #include <iomanip>
 #include <random>
 #include <sstream>
 
 namespace notepadx {
+
+uint64_t Document::nextRevision() noexcept {
+    static std::atomic<uint64_t> revision{1};
+    return revision.fetch_add(1, std::memory_order_relaxed);
+}
 
 std::string Document::generateUuid() {
     thread_local std::random_device rd;

@@ -1,10 +1,32 @@
 #include "document/DocumentStore.h"
+#include "platform/FileIO.h"
 
 #include <cstdlib>
-#include <fstream>
-#include <sstream>
 
 namespace notepadx {
+namespace {
+
+bool validStorageId(std::string_view id) {
+    return !id.empty() && id != "." && id != ".." && id.find('/') == std::string_view::npos &&
+           id.find('\0') == std::string_view::npos;
+}
+
+bool isDocumentUuid(std::string_view id) {
+    if (id.size() != 36) {
+        return false;
+    }
+    for (size_t i = 0; i < id.size(); ++i) {
+        const char ch = id[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (ch != '-') return false;
+        } else if (!((ch >= 'a' && ch <= 'f') || (ch >= '0' && ch <= '9'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 std::filesystem::path DocumentStore::defaultStorageDir() {
     const char* xdgData = std::getenv("XDG_DATA_HOME");
@@ -36,55 +58,41 @@ void DocumentStore::ensureDirectoryExists() const {
 }
 
 bool DocumentStore::saveDocumentContent(const std::string& id, std::string_view content) const {
-    if (id.empty()) {
+    if (!validStorageId(id)) {
         return false;
     }
     ensureDirectoryExists();
 
-    const auto targetPath = documentPath(id);
-    const auto tmpPath = storageDir_ / (id + ".tmp");
-
-    {
-        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
-        if (!out.is_open()) {
-            return false;
-        }
-        out.write(content.data(), static_cast<std::streamsize>(content.size()));
-        out.flush();
-        if (!out.good()) {
-            return false;
-        }
-    }
-
-    std::error_code ec;
-    std::filesystem::rename(tmpPath, targetPath, ec);
-    if (ec) {
-        std::filesystem::remove(tmpPath, ec);
-        return false;
-    }
-    return true;
+    return writeFileAtomically(documentPath(id), content);
 }
 
-std::string DocumentStore::loadDocumentContent(const std::string& id) const {
-    const auto path = documentPath(id);
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open()) {
-        return {};
-    }
-
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
+std::optional<std::string> DocumentStore::loadDocumentContent(const std::string& id) const {
+    return validStorageId(id) ? readFileBytes(documentPath(id)) : std::nullopt;
 }
 
 bool DocumentStore::hasDocumentContent(const std::string& id) const {
     std::error_code ec;
-    return std::filesystem::is_regular_file(documentPath(id), ec);
+    return validStorageId(id) && std::filesystem::is_regular_file(documentPath(id), ec);
 }
 
 bool DocumentStore::deleteDocumentContent(const std::string& id) const {
     std::error_code ec;
-    return std::filesystem::remove(documentPath(id), ec);
+    return validStorageId(id) && std::filesystem::remove(documentPath(id), ec);
+}
+
+std::vector<std::string> DocumentStore::recoveryIds() const {
+    std::vector<std::string> ids;
+    std::error_code error;
+    const std::filesystem::directory_iterator end;
+    for (std::filesystem::directory_iterator entry(storageDir_, error); !error && entry != end; entry.increment(error)) {
+        auto id = entry->path().filename().string();
+        std::error_code typeError;
+        if (isDocumentUuid(id) && entry->symlink_status(typeError).type() == std::filesystem::file_type::regular) {
+            ids.push_back(std::move(id));
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    return ids;
 }
 
 } // namespace notepadx

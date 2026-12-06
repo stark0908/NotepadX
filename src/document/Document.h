@@ -20,6 +20,8 @@ public:
 
     [[nodiscard]] bool isModified() const noexcept { return isModified_; }
     void setModified(bool modified) noexcept { isModified_ = modified; }
+    [[nodiscard]] uint64_t revision() const noexcept { return revision_; }
+    void noteContentChange() noexcept { revision_ = nextRevision(); }
 
     [[nodiscard]] bool isUnnamed() const noexcept { return filePath_.empty(); }
 
@@ -43,10 +45,12 @@ public:
     static std::string generateUuid();
 
 private:
+    static uint64_t nextRevision() noexcept;
     std::string id_;
     std::string title_;
     std::string filePath_;
     bool isModified_{false};
+    uint64_t revision_{nextRevision()};
     int64_t cursorPosition_{0};
     int64_t scrollLine_{0};
     std::string content_;

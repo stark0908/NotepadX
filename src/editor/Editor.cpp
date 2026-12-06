@@ -48,11 +48,33 @@ bool Editor::isModified() const {
 }
 
 void Editor::setSavePoint() {
+    savePointMatchesDisk_ = true;
     adapter_.send(SCI_SETSAVEPOINT);
-    isModified_ = false;
-    if (modifiedChangedCb_) {
-        modifiedChangedCb_(false);
+    if (isModified_) {
+        isModified_ = false;
+        if (modifiedChangedCb_) {
+            modifiedChangedCb_(false);
+        }
     }
+}
+
+void Editor::markSavePointStale() {
+    savePointMatchesDisk_ = false;
+    if (!isModified_) {
+        isModified_ = true;
+        if (modifiedChangedCb_) {
+            modifiedChangedCb_(true);
+        }
+    }
+}
+
+void Editor::replaceDocumentText(std::string_view replacement) {
+    cancelUndoTimer();
+    adapter_.send(SCI_BEGINUNDOACTION);
+    adapter_.send(SCI_TARGETWHOLEDOCUMENT);
+    adapter_.send(SCI_REPLACETARGET, replacement.size(),
+                  reinterpret_cast<sptr_t>(replacement.empty() ? "" : replacement.data()));
+    adapter_.send(SCI_ENDUNDOACTION);
 }
 
 void Editor::undo() {
@@ -112,9 +134,9 @@ void Editor::handleNotification(const SCNotification* scn) {
 
     switch (scn->nmhdr.code) {
         case SCN_SAVEPOINTREACHED:
-            isModified_ = false;
+            isModified_ = !savePointMatchesDisk_;
             if (modifiedChangedCb_) {
-                modifiedChangedCb_(false);
+                modifiedChangedCb_(isModified_);
             }
             break;
         case SCN_SAVEPOINTLEFT:
@@ -126,7 +148,8 @@ void Editor::handleNotification(const SCNotification* scn) {
         case SCN_MODIFIED:
             if (scn->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT)) {
                 if (scn->modificationType & SC_PERFORMED_USER) {
-                    if ((scn->modificationType & SC_MOD_INSERTTEXT) && scn->text && std::strchr(scn->text, '\n')) {
+                    if ((scn->modificationType & SC_MOD_INSERTTEXT) && scn->text && scn->length > 0 &&
+                        std::memchr(scn->text, '\n', static_cast<size_t>(scn->length))) {
                         sealUndoAction();
                     } else {
                         scheduleUndoTimer();

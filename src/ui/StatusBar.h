@@ -19,9 +19,9 @@ public:
 
     [[nodiscard]] GtkWidget* widget() const noexcept { return container_; }
 
-    void updateCursor(int line, int col);
-    void updateSelection(int selLength);
-    void updateDocStats(int lineCount, size_t length);
+    void updateCursor(size_t line, size_t byteColumn);
+    void updateSelection(size_t byteLength);
+    void updateDocStats(size_t lineCount, size_t length);
     void updateEol(int eolMode);
     void updateEncoding(const std::string& enc);
     void updateLanguage(const std::string& lang);

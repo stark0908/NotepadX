@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <string_view>
 
 namespace notepadx {
 
@@ -32,6 +33,8 @@ public:
 
     [[nodiscard]] bool isModified() const;
     void setSavePoint();
+    void markSavePointStale();
+    void replaceDocumentText(std::string_view replacement);
 
     void undo();
     void redo();
@@ -57,6 +60,7 @@ private:
     MarginClickCallback marginClickCb_{nullptr};
     guint undoTimeoutId_{0};
     bool isModified_{false};
+    bool savePointMatchesDisk_{true};
 };
 
 } // namespace notepadx

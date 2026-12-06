@@ -1,4 +1,5 @@
 #include "session/SessionManager.h"
+#include "platform/FileIO.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -49,25 +50,11 @@ bool SessionManager::saveSession(const SessionState& state, const std::filesyste
     std::error_code ec;
     std::filesystem::create_directories(sessionFile.parent_path(), ec);
 
-    const auto tmpPath = sessionFile.string() + ".tmp";
-    {
-        std::ofstream out(tmpPath, std::ios::trunc);
-        if (!out.is_open()) {
-            return false;
-        }
-        out << jRoot.dump(2);
-        out.flush();
-        if (!out.good()) {
-            return false;
-        }
-    }
-
-    std::filesystem::rename(tmpPath, sessionFile, ec);
-    if (ec) {
-        std::filesystem::remove(tmpPath, ec);
+    try {
+        return writeFileAtomically(sessionFile, jRoot.dump(2));
+    } catch (const nlohmann::json::exception&) {
         return false;
     }
-    return true;
 }
 
 SessionState SessionManager::loadSession(const std::filesystem::path& sessionFile) {

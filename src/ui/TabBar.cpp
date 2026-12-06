@@ -36,26 +36,37 @@ TabBar::TabBar()
     gtk_notebook_set_action_widget(GTK_NOTEBOOK(notebook_), actionBox, GTK_PACK_END);
 
     g_signal_connect(notebook_, "switch-page", G_CALLBACK(onSwitchPage), this);
-    g_signal_connect(notebook_, "page-reordered", G_CALLBACK(+[](GtkNotebook* /*nb*/, GtkWidget* /*child*/, guint /*pageNum*/, gpointer userData) {
+    g_signal_connect(notebook_, "page-reordered", G_CALLBACK(+[](GtkNotebook*, GtkWidget* page, guint newIndex, gpointer userData) {
         auto* self = static_cast<TabBar*>(userData);
-        // Sync tabs_ order with notebook page order
-        const int n = gtk_notebook_get_n_pages(GTK_NOTEBOOK(self->notebook_));
-        std::vector<TabData> reordered;
-        reordered.reserve(static_cast<size_t>(n));
-        for (int i = 0; i < n; ++i) {
-            GtkWidget* page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(self->notebook_), i);
-            auto it = std::find_if(self->tabs_.begin(), self->tabs_.end(),
-                                   [self, page](const TabData& td) {
-                                       return td.tabBox == gtk_notebook_get_tab_label(GTK_NOTEBOOK(self->notebook_), page);
-                                   });
-            if (it != self->tabs_.end()) {
-                reordered.push_back(*it);
-            }
+        const auto* doc = static_cast<const Document*>(g_object_get_data(G_OBJECT(page), "tab-doc"));
+        const int oldIndex = self->indexOfDocument(doc);
+        if (oldIndex < 0 || static_cast<guint>(oldIndex) == newIndex || newIndex >= self->tabs_.size()) {
+            return;
         }
-        if (reordered.size() == self->tabs_.size()) {
-            self->tabs_ = std::move(reordered);
-        }
+        const auto from = static_cast<size_t>(oldIndex);
+        const auto to = static_cast<size_t>(newIndex);
+        const auto start = std::min(from, to);
+        const auto end = std::max(from, to) + 1;
+        std::rotate(self->tabs_.begin() + start, self->tabs_.begin() + (from < to ? from + 1 : from),
+                    self->tabs_.begin() + end);
+        self->updateIndices(start, end);
+        self->tabListDirty_ = true;
     }), this);
+}
+
+TabBar::~TabBar() {
+    for (auto* menu : {contextMenu_, tabListMenu_}) {
+        if (menu) {
+            gtk_widget_destroy(menu);
+            g_object_unref(menu);
+        }
+    }
+}
+
+void TabBar::updateIndices(size_t start, size_t end) {
+    for (size_t i = start; i < end; ++i) {
+        indices_[tabs_[i].doc->id()] = i;
+    }
 }
 
 GtkWidget* TabBar::createTabHeader(Document* doc, TabData& data) {
@@ -65,7 +76,8 @@ GtkWidget* TabBar::createTabHeader(Document* doc, TabData& data) {
     GtkWidget* hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_container_add(GTK_CONTAINER(eventBox), hbox);
 
-    GtkWidget* label = gtk_label_new(doc->displayName().c_str());
+    data.title = doc->displayName();
+    GtkWidget* label = gtk_label_new(data.title.c_str());
     gtk_box_pack_start(GTK_BOX(hbox), label, TRUE, TRUE, 0);
 
     GtkWidget* closeImg = gtk_image_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
@@ -82,8 +94,10 @@ GtkWidget* TabBar::createTabHeader(Document* doc, TabData& data) {
     data.tabBox = eventBox;
 
     if (!doc->filePath().empty()) {
-        gtk_widget_set_tooltip_text(eventBox, doc->filePath().c_str());
+        data.tooltip = doc->filePath();
+        gtk_widget_set_tooltip_text(eventBox, data.tooltip.c_str());
     }
+    g_object_set_data(G_OBJECT(eventBox), "tab-doc", doc);
 
     g_object_set_data(G_OBJECT(closeBtn), "tab-bar", this);
     g_object_set_data(G_OBJECT(closeBtn), "tab-doc", doc);
@@ -111,19 +125,25 @@ int TabBar::pageIndexOf(GtkWidget* pageWidget) const {
     return gtk_notebook_page_num(GTK_NOTEBOOK(notebook_), pageWidget);
 }
 
-void TabBar::addTab(Document* doc, GtkWidget* pageWidget) {
+void TabBar::addTab(Document* doc, GtkWidget* pageWidget, bool activate, int position) {
     TabData data;
     GtkWidget* header = createTabHeader(doc, data);
-    tabs_.push_back(data);
+    const auto index = position < 0 ? tabs_.size() : std::min(static_cast<size_t>(position), tabs_.size());
+    tabs_.insert(tabs_.begin() + index, std::move(data));
+    updateIndices(index, tabs_.size());
+    g_object_set_data(G_OBJECT(pageWidget), "tab-doc", doc);
+    tabListDirty_ = true;
 
     suppressSwitchSignal_ = true;
-    const int newIdx = gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), pageWidget, header);
+    const int newIdx = gtk_notebook_insert_page(GTK_NOTEBOOK(notebook_), pageWidget, header, static_cast<int>(index));
     gtk_notebook_set_tab_reorderable(GTK_NOTEBOOK(notebook_), pageWidget, TRUE);
     gtk_widget_show_all(pageWidget);
-    gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), newIdx);
+    if (activate) {
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), newIdx);
+    }
     suppressSwitchSignal_ = false;
 
-    if (tabChangedCb_) {
+    if (activate && tabChangedCb_) {
         tabChangedCb_(newIdx, doc);
     }
 }
@@ -133,7 +153,10 @@ void TabBar::removeTab(int pageIndex) {
         return;
     }
 
+    indices_.erase(tabs_[static_cast<size_t>(pageIndex)].doc->id());
     tabs_.erase(tabs_.begin() + pageIndex);
+    updateIndices(static_cast<size_t>(pageIndex), tabs_.size());
+    tabListDirty_ = true;
     gtk_notebook_remove_page(GTK_NOTEBOOK(notebook_), pageIndex);
 }
 
@@ -141,18 +164,22 @@ void TabBar::updateTabTitle(int pageIndex, const std::string& overrideTitle, con
     if (pageIndex < 0 || static_cast<size_t>(pageIndex) >= tabs_.size()) {
         return;
     }
-    Document* doc = tabs_[static_cast<size_t>(pageIndex)].doc;
-    if (!doc || !tabs_[static_cast<size_t>(pageIndex)].labelWidget) {
+    auto& tab = tabs_[static_cast<size_t>(pageIndex)];
+    Document* doc = tab.doc;
+    if (!doc || !tab.labelWidget) {
         return;
     }
     const std::string text = !overrideTitle.empty() ? overrideTitle : doc->displayName();
-    gtk_label_set_text(GTK_LABEL(tabs_[static_cast<size_t>(pageIndex)].labelWidget), text.c_str());
-
-    const std::string tip = !tooltip.empty() ? tooltip : doc->filePath();
-    if (!tip.empty()) {
-        gtk_widget_set_tooltip_text(tabs_[static_cast<size_t>(pageIndex)].tabBox, tip.c_str());
-    } else {
-        gtk_widget_set_tooltip_text(tabs_[static_cast<size_t>(pageIndex)].tabBox, text.c_str());
+    if (tab.title != text) {
+        tab.title = text;
+        gtk_label_set_text(GTK_LABEL(tab.labelWidget), tab.title.c_str());
+        tabListDirty_ = true;
+    }
+    const std::string tip = !tooltip.empty() ? tooltip : (doc->filePath().empty() ? text : doc->filePath());
+    if (tab.tooltip != tip) {
+        tab.tooltip = tip;
+        gtk_widget_set_tooltip_text(tab.tabBox, tab.tooltip.c_str());
+        tabListDirty_ = true;
     }
 }
 
@@ -180,12 +207,15 @@ GtkWidget* TabBar::pageAt(int pageIndex) const {
 }
 
 int TabBar::indexOfDocument(const Document* doc) const {
-    for (size_t i = 0; i < tabs_.size(); ++i) {
-        if (tabs_[i].doc == doc) {
-            return static_cast<int>(i);
-        }
+    return doc ? indexOfId(doc->id().c_str()) : -1;
+}
+
+int TabBar::indexOfId(const char* id) const {
+    if (!id) {
+        return -1;
     }
-    return -1;
+    const auto found = indices_.find(id);
+    return found == indices_.end() ? -1 : static_cast<int>(found->second);
 }
 
 void TabBar::setTabChangedCallback(TabChangedCallback cb) {
@@ -209,7 +239,7 @@ void TabBar::setNewTabCallback(NewTabCallback cb) {
 }
 
 void TabBar::onSwitchPage([[maybe_unused]] GtkNotebook* notebook,
-                         [[maybe_unused]] GtkWidget* page,
+                         GtkWidget* page,
                          guint pageNum,
                          gpointer userData) {
     auto* self = static_cast<TabBar*>(userData);
@@ -217,24 +247,19 @@ void TabBar::onSwitchPage([[maybe_unused]] GtkNotebook* notebook,
         return;
     }
     if (self->tabChangedCb_) {
-        Document* doc = self->documentAt(static_cast<int>(pageNum));
+        auto* doc = static_cast<Document*>(g_object_get_data(G_OBJECT(page), "tab-doc"));
         self->tabChangedCb_(static_cast<int>(pageNum), doc);
     }
 }
 
 gboolean TabBar::onTabButtonPress(GtkWidget* widget, GdkEventButton* event, gpointer userData) {
     auto* self = static_cast<TabBar*>(userData);
-    if (!self || !event) {
+    if (!self || !event || (event->button != 2 && event->button != 3)) {
         return FALSE;
     }
 
-    int clickedIndex = -1;
-    for (size_t i = 0; i < self->tabs_.size(); ++i) {
-        if (self->tabs_[i].tabBox == widget) {
-            clickedIndex = static_cast<int>(i);
-            break;
-        }
-    }
+    auto* doc = static_cast<Document*>(g_object_get_data(G_OBJECT(widget), "tab-doc"));
+    const int clickedIndex = self->indexOfDocument(doc);
     if (clickedIndex < 0) {
         return FALSE;
     }
@@ -255,41 +280,47 @@ gboolean TabBar::onTabButtonPress(GtkWidget* widget, GdkEventButton* event, gpoi
 }
 
 void TabBar::showContextMenu(GdkEventButton* event, int pageIndex) {
-    GtkWidget* menu = gtk_menu_new();
+    const auto* document = documentAt(pageIndex);
+    if (!document) {
+        return;
+    }
+    contextTabId_ = document->id();
+    if (!contextMenu_) {
+        contextMenu_ = gtk_menu_new();
+        g_object_ref_sink(contextMenu_);
+        gtk_menu_attach_to_widget(GTK_MENU(contextMenu_), notebook_, nullptr);
 
-    GtkWidget* itemClose = gtk_menu_item_new_with_label("Close Tab");
-    g_signal_connect(itemClose, "activate", G_CALLBACK(+[](GtkMenuItem* item, gpointer userData) {
-        auto* self = static_cast<TabBar*>(userData);
-        const int idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "tab-index"));
-        if (self->tabCloseCb_ && idx >= 0 && idx < self->count()) {
-            self->tabCloseCb_(idx, self->documentAt(idx));
-        }
-    }), this);
-    // Pass index as object data
-    g_object_set_data(G_OBJECT(itemClose), "tab-index", GINT_TO_POINTER(pageIndex));
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), itemClose);
+        auto* close = gtk_menu_item_new_with_label("Close Tab");
+        g_signal_connect(close, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+            auto* self = static_cast<TabBar*>(data);
+            const int index = self->indexOfId(self->contextTabId_.c_str());
+            if (index >= 0 && self->tabCloseCb_) {
+                self->tabCloseCb_(index, self->documentAt(index));
+            }
+        }), this);
+        gtk_menu_shell_append(GTK_MENU_SHELL(contextMenu_), close);
 
-    GtkWidget* itemCloseOthers = gtk_menu_item_new_with_label("Close Other Tabs");
-    g_signal_connect(itemCloseOthers, "activate", G_CALLBACK(+[](GtkMenuItem* item, gpointer userData) {
-        auto* self = static_cast<TabBar*>(userData);
-        const int idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "tab-index"));
-        if (self->tabCloseOthersCb_) {
-            self->tabCloseOthersCb_(idx);
-        }
-    }), this);
-    g_object_set_data(G_OBJECT(itemCloseOthers), "tab-index", GINT_TO_POINTER(pageIndex));
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), itemCloseOthers);
+        auto* closeOthers = gtk_menu_item_new_with_label("Close Other Tabs");
+        g_signal_connect(closeOthers, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+            auto* self = static_cast<TabBar*>(data);
+            const int index = self->indexOfId(self->contextTabId_.c_str());
+            if (index >= 0 && self->tabCloseOthersCb_) {
+                self->tabCloseOthersCb_(index);
+            }
+        }), this);
+        gtk_menu_shell_append(GTK_MENU_SHELL(contextMenu_), closeOthers);
 
-    GtkWidget* itemCloseAll = gtk_menu_item_new_with_label("Close All Tabs");
-    g_signal_connect_swapped(itemCloseAll, "activate", G_CALLBACK(+[](TabBar* self) {
-        if (self->tabCloseAllCb_) {
-            self->tabCloseAllCb_();
-        }
-    }), this);
-    gtk_menu_shell_append(GTK_MENU_SHELL(menu), itemCloseAll);
-
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_pointer(GTK_MENU(menu), reinterpret_cast<const GdkEvent*>(event));
+        auto* closeAll = gtk_menu_item_new_with_label("Close All Tabs");
+        g_signal_connect(closeAll, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+            auto* self = static_cast<TabBar*>(data);
+            if (self->tabCloseAllCb_) {
+                self->tabCloseAllCb_();
+            }
+        }), this);
+        gtk_menu_shell_append(GTK_MENU_SHELL(contextMenu_), closeAll);
+        gtk_widget_show_all(contextMenu_);
+    }
+    gtk_menu_popup_at_pointer(GTK_MENU(contextMenu_), reinterpret_cast<const GdkEvent*>(event));
 }
 
 gboolean TabBar::onNotebookScroll(GtkWidget* /*widget*/, GdkEventScroll* event, gpointer userData) {
@@ -337,36 +368,46 @@ void TabBar::showTabListMenu(GtkWidget* anchorBtn) {
     if (tabs_.empty()) {
         return;
     }
-    GtkWidget* menu = gtk_menu_new();
-    const int active = activeIndex();
-
-    for (size_t i = 0; i < tabs_.size(); ++i) {
-        const auto& tab = tabs_[i];
-        if (!tab.doc) continue;
-
-        std::string title = tab.doc->displayName();
-        if (static_cast<int>(i) == active) {
-            title = "✓ " + title;
-        }
-
-        GtkWidget* item = gtk_menu_item_new_with_label(title.c_str());
-        if (!tab.doc->filePath().empty()) {
-            gtk_widget_set_tooltip_text(item, tab.doc->filePath().c_str());
-        }
-
-        const int pageIdx = static_cast<int>(i);
-        g_object_set_data(G_OBJECT(item), "tab-index", GINT_TO_POINTER(pageIdx));
-        g_signal_connect(item, "activate", G_CALLBACK(+[](GtkMenuItem* mItem, gpointer userData) {
-            auto* self = static_cast<TabBar*>(userData);
-            const int idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(mItem), "tab-index"));
-            self->setActiveIndex(idx);
-        }), this);
-
-        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    if (!tabListMenu_) {
+        tabListMenu_ = gtk_menu_new();
+        g_object_ref_sink(tabListMenu_);
+        gtk_menu_attach_to_widget(GTK_MENU(tabListMenu_), anchorBtn, nullptr);
     }
-
-    gtk_widget_show_all(menu);
-    gtk_menu_popup_at_widget(GTK_MENU(menu), anchorBtn, GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, nullptr);
+    if (tabListDirty_) {
+        auto* children = gtk_container_get_children(GTK_CONTAINER(tabListMenu_));
+        g_list_free_full(children, +[](gpointer widget) { gtk_widget_destroy(GTK_WIDGET(widget)); });
+        tabListItems_.clear();
+        tabListActiveId_.clear();
+        for (const auto& tab : tabs_) {
+            auto* item = gtk_menu_item_new_with_label(tab.title.c_str());
+            gtk_widget_set_tooltip_text(item, tab.tooltip.c_str());
+            g_object_set_data_full(G_OBJECT(item), "tab-id", g_strdup(tab.doc->id().c_str()), g_free);
+            g_signal_connect(item, "activate", G_CALLBACK(+[](GtkMenuItem* menuItem, gpointer data) {
+                auto* self = static_cast<TabBar*>(data);
+                const auto* id = static_cast<const char*>(g_object_get_data(G_OBJECT(menuItem), "tab-id"));
+                const int index = self->indexOfId(id);
+                if (index >= 0) {
+                    self->setActiveIndex(index);
+                }
+            }), this);
+            gtk_menu_shell_append(GTK_MENU_SHELL(tabListMenu_), item);
+            tabListItems_.emplace(tab.doc->id(), item);
+        }
+        gtk_widget_show_all(tabListMenu_);
+        tabListDirty_ = false;
+    }
+    const int active = activeIndex();
+    const auto* document = documentAt(active);
+    if (document && document->id() != tabListActiveId_) {
+        const int previous = indexOfId(tabListActiveId_.c_str());
+        if (previous >= 0) {
+            gtk_menu_item_set_label(GTK_MENU_ITEM(tabListItems_.at(tabListActiveId_)), tabs_[previous].title.c_str());
+        }
+        tabListActiveId_ = document->id();
+        const std::string label = "✓ " + tabs_[active].title;
+        gtk_menu_item_set_label(GTK_MENU_ITEM(tabListItems_.at(tabListActiveId_)), label.c_str());
+    }
+    gtk_menu_popup_at_widget(GTK_MENU(tabListMenu_), anchorBtn, GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, nullptr);
 }
 
 } // namespace notepadx

@@ -105,7 +105,77 @@ TEST(SearchEngineTest, ReplaceAll) {
     };
 
     std::string text = "foo and foo or foo!";
-    auto [result, count] = se.replaceAll(text, opt);
-    EXPECT_EQ(count, 3);
-    EXPECT_EQ(result, "bar and bar or bar!");
+    const auto result = se.replaceAll(text, opt);
+    EXPECT_EQ(result.status, MatchStatus::Matched);
+    EXPECT_EQ(result.count, 3);
+    EXPECT_EQ(result.text, "bar and bar or bar!");
+}
+
+TEST(SearchEngineTest, ZeroWidthMatchesAdvanceWithoutDuplicatingOrSplittingUtf8) {
+    SearchEngine se;
+    SearchOptions opt{.query = "(?=b)", .replacement = "X", .isRegex = true};
+    const auto replaced = se.replaceAll("ab", opt);
+    EXPECT_EQ(replaced.count, 1);
+    EXPECT_EQ(replaced.text, "aXb");
+
+    opt.query = "(?=.)|$";
+    const auto found = se.findAll("éé", opt);
+    EXPECT_EQ(found.status, MatchStatus::Matched);
+    EXPECT_EQ(found.matches, (std::vector<MatchSpan>{{0, 0}, {2, 2}, {4, 4}}));
+    EXPECT_EQ(SearchEngine::navigate(found.matches, 0, false, true, 0).startPos, 2u);
+    EXPECT_EQ(SearchEngine::navigate(found.matches, 0, true, true, 0).startPos, 4u);
+}
+
+TEST(SearchEngineTest, ZeroWidthAlternativesAndOverlappingLookaheads) {
+    SearchEngine se;
+    SearchOptions opt{.query = "(?=a)|a", .isRegex = true};
+    EXPECT_EQ(se.findAll("a", opt).matches, (std::vector<MatchSpan>{{0, 0}, {0, 1}}));
+
+    opt.query = "(?=(aa))";
+    const auto overlapping = se.findAll(std::string(4096, 'a'), opt);
+    ASSERT_EQ(overlapping.matches.size(), 4095u);
+    EXPECT_EQ(overlapping.matches.back(), (MatchSpan{4094, 4094}));
+
+    opt.query = "^$";
+    EXPECT_EQ(se.findAll("", opt).matches, (std::vector<MatchSpan>{{0, 0}}));
+}
+
+TEST(SearchEngineTest, ReplacementUsesContextAndTreatsUnsetGroupsAsEmpty) {
+    SearchEngine se;
+    SearchOptions opt{.query = "^foo$", .replacement = "bar", .isRegex = true};
+    EXPECT_EQ(se.replaceSelection("xfooy", {1, 4}, opt).status, MatchStatus::NoMatch);
+    opt.query = "(?<=x)foo(?=y)";
+    EXPECT_EQ(se.replaceSelection("xfooy", {1, 4}, opt).text, "bar");
+    opt.query = R"(x\Kfoo)";
+    EXPECT_EQ(se.replaceSelection("xfooy", {1, 4}, opt).text, "bar");
+
+    opt.query = "(a)(b)?";
+    opt.replacement = "[$2][$3]";
+    EXPECT_EQ(se.replaceAll("a", opt).text, "[][$3]");
+}
+
+TEST(SearchEngineTest, DoesNotReturnPartialReplacementOnErrorOrCancellation) {
+    SearchEngine se;
+    SearchOptions opt{.query = "(", .replacement = "z", .isRegex = true};
+    EXPECT_EQ(se.replaceAll("a", opt).status, MatchStatus::Error);
+
+    opt.query = "(*LIMIT_MATCH=20)(*NO_START_OPT)(?:x|(?:a+)+b)";
+    const auto failure = se.replaceAll("x" + std::string(500, 'a') + "c", opt);
+    EXPECT_EQ(failure.status, MatchStatus::Error);
+    EXPECT_EQ(failure.count, 0u);
+    EXPECT_TRUE(failure.text.empty());
+
+    std::stop_source stop;
+    stop.request_stop();
+    opt.query = "a";
+    const auto cancelled = se.replaceAll("aaaa", opt, stop.get_token());
+    EXPECT_EQ(cancelled.status, MatchStatus::Cancelled);
+    EXPECT_EQ(cancelled.count, 0u);
+    EXPECT_TRUE(cancelled.text.empty());
+}
+
+TEST(SearchEngineTest, WholeWordUsesUnicodeBoundaries) {
+    SearchEngine se;
+    SearchOptions opt{.query = "é", .wholeWord = true};
+    EXPECT_EQ(se.findAll("é péé é", opt).matches, (std::vector<MatchSpan>{{0, 2}, {9, 11}}));
 }

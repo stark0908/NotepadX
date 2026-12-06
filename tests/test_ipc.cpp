@@ -2,7 +2,11 @@
 #include "ipc/SingleInstance.h"
 
 #include <filesystem>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 using namespace notepadx;
@@ -18,6 +22,7 @@ protected:
     void TearDown() override {
         std::error_code ec;
         std::filesystem::remove(testSocketPath_, ec);
+        std::filesystem::remove(testSocketPath_.string() + ".lock", ec);
     }
 
     std::filesystem::path testSocketPath_;
@@ -71,6 +76,7 @@ TEST_F(SingleInstanceTest, FullIpcClientServerRoundTrip) {
     ASSERT_TRUE(server.startListening([&](const std::vector<std::string>& files) {
         receivedFiles = files;
         received = true;
+        return true;
     }));
 
     EXPECT_TRUE(server.isListening());
@@ -87,6 +93,7 @@ TEST_F(SingleInstanceTest, FullIpcClientServerRoundTrip) {
     clientThread.join();
 
     EXPECT_TRUE(received);
+    EXPECT_TRUE(std::filesystem::exists(testSocketPath_));
     ASSERT_EQ(receivedFiles.size(), 2);
     // Relative paths are converted to absolute paths
     EXPECT_TRUE(receivedFiles[0].find("first.txt") != std::string::npos);
@@ -95,4 +102,43 @@ TEST_F(SingleInstanceTest, FullIpcClientServerRoundTrip) {
     server.stop();
     EXPECT_FALSE(server.isListening());
     EXPECT_FALSE(std::filesystem::exists(testSocketPath_));
+}
+
+TEST_F(SingleInstanceTest, CompetingInstanceCannotRemovePrimaryEndpoint) {
+    SingleInstance primary(testSocketPath_);
+    ASSERT_TRUE(primary.claimEndpoint());
+    {
+        SingleInstance contender(testSocketPath_);
+        EXPECT_FALSE(contender.claimEndpoint());
+    }
+    EXPECT_TRUE(primary.isListening());
+    EXPECT_TRUE(std::filesystem::exists(testSocketPath_));
+}
+
+TEST_F(SingleInstanceTest, PartialRequestDoesNotBlockAnotherClient) {
+    SingleInstance server(testSocketPath_);
+    std::vector<std::string> received;
+    ASSERT_TRUE(server.startListening([&](std::vector<std::string> paths) {
+        received = std::move(paths);
+        return true;
+    }));
+
+    const int stalled = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    ASSERT_GE(stalled, 0);
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::strncpy(address.sun_path, testSocketPath_.c_str(), sizeof(address.sun_path) - 1);
+    ASSERT_EQ(connect(stalled, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+    const char headerFragment = 32;
+    ASSERT_EQ(send(stalled, &headerFragment, 1, MSG_NOSIGNAL), 1);
+
+    std::thread healthy([&] {
+        SingleInstance client(testSocketPath_);
+        EXPECT_TRUE(client.notifyRunningInstance({"healthy.txt"}));
+    });
+    EXPECT_TRUE(server.processPendingConnection(1000));
+    healthy.join();
+    close(stalled);
+    ASSERT_EQ(received.size(), 1u);
+    EXPECT_EQ(std::filesystem::path(received.front()).filename(), "healthy.txt");
 }

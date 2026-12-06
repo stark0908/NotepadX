@@ -26,7 +26,7 @@ StatusBar::StatusBar()
     GtkWidget* btnEol = gtk_button_new();
     gtk_button_set_relief(GTK_BUTTON(btnEol), GTK_RELIEF_NONE);
     gtk_container_add(GTK_CONTAINER(btnEol), lblEol_);
-    gtk_widget_set_tooltip_text(btnEol, "Click to toggle EOL mode (LF / CRLF)");
+    gtk_widget_set_tooltip_text(btnEol, "Shows the insertion mode. Click to convert the document between LF and CRLF.");
     g_signal_connect(btnEol, "clicked", G_CALLBACK(+[](GtkButton* /*b*/, gpointer data) {
         auto* self = static_cast<StatusBar*>(data);
         if (self->eolCb_) {
@@ -52,23 +52,23 @@ StatusBar::StatusBar()
     gtk_widget_show_all(container_);
 }
 
-void StatusBar::updateCursor(int line, int col) {
-    std::string text = "Ln " + std::to_string(line) + ", Col " + std::to_string(col);
+void StatusBar::updateCursor(size_t line, size_t byteColumn) {
+    std::string text = "Ln " + std::to_string(line) + ", Byte col " + std::to_string(byteColumn);
     gtk_label_set_text(GTK_LABEL(lblPos_), text.c_str());
 }
 
-void StatusBar::updateSelection(int selLength) {
-    std::string text = "Sel " + std::to_string(selLength);
+void StatusBar::updateSelection(size_t byteLength) {
+    std::string text = "Sel " + std::to_string(byteLength) + " B";
     gtk_label_set_text(GTK_LABEL(lblSel_), text.c_str());
 }
 
-void StatusBar::updateDocStats(int lineCount, size_t length) {
-    std::string text = "Lines " + std::to_string(lineCount) + ", Len " + std::to_string(length);
+void StatusBar::updateDocStats(size_t lineCount, size_t length) {
+    std::string text = "Lines " + std::to_string(lineCount) + ", Len " + std::to_string(length) + " B";
     gtk_label_set_text(GTK_LABEL(lblStats_), text.c_str());
 }
 
 void StatusBar::updateEol(int eolMode) {
-    const char* str = (eolMode == 0) ? "CRLF" : (eolMode == 1 ? "CR" : "LF");
+    const char* str = (eolMode == 0) ? "Insert CRLF" : (eolMode == 1 ? "Insert CR" : "Insert LF");
     gtk_label_set_text(GTK_LABEL(lblEol_), str);
 }
 

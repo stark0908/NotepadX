@@ -36,12 +36,9 @@ TEST(LexerManagerTest, AvailableLanguagesListNonEmpty) {
 }
 
 TEST(LexerManagerTest, CreateLexerInstantiatesCoreLexers) {
-    EXPECT_NE(CreateLexer("cpp"), nullptr);
-    EXPECT_NE(CreateLexer("python"), nullptr);
-    EXPECT_NE(CreateLexer("rust"), nullptr);
-    EXPECT_NE(CreateLexer("json"), nullptr);
-    EXPECT_NE(CreateLexer("bash"), nullptr);
-    EXPECT_NE(CreateLexer("sql"), nullptr);
-    EXPECT_NE(CreateLexer("hypertext"), nullptr);
-    EXPECT_NE(CreateLexer("markdown"), nullptr);
+    for (const char* name : {"cpp", "python", "rust", "json", "bash", "sql", "hypertext", "markdown"}) {
+        auto* lexer = CreateLexer(name);
+        ASSERT_NE(lexer, nullptr) << name;
+        lexer->Release();
+    }
 }

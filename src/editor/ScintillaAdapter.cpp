@@ -1,6 +1,7 @@
 #include "editor/ScintillaAdapter.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace notepadx {
@@ -49,15 +50,35 @@ sptr_t ScintillaAdapter::send(unsigned int msg, uptr_t wParam, sptr_t lParam) co
     return scintilla_send_message(SCINTILLA(widget_), msg, wParam, lParam);
 }
 
-void ScintillaAdapter::setText(std::string_view text) {
+void ScintillaAdapter::setText(std::string_view text, TextInstallTiming* timing) {
+    using Clock = std::chrono::steady_clock;
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    const auto started = timing ? Clock::now() : Clock::time_point{};
     send(SCI_CLEARALL);
+    double insertion = 0;
     if (!text.empty()) {
-        send(SCI_ADDTEXT, static_cast<uptr_t>(text.size()), reinterpret_cast<sptr_t>(text.data()));
+        const auto beforeInsertion = timing ? Clock::now() : Clock::time_point{};
+        send(SCI_APPENDTEXT, static_cast<uptr_t>(text.size()), reinterpret_cast<sptr_t>(text.data()));
+        if (timing) {
+            insertion = Milliseconds(Clock::now() - beforeInsertion).count();
+        }
     }
     send(SCI_EMPTYUNDOBUFFER);
     send(SCI_SETSAVEPOINT);
-    send(SCI_GOTOPOS, 0);
+    if (getCurrentPos() != 0 || send(SCI_GETANCHOR) != 0) {
+        send(SCI_SETEMPTYSELECTION, 0);
+    }
+    if (getFirstVisibleLine() != 0) {
+        send(SCI_SETFIRSTVISIBLELINE, 0);
+    }
+    if (send(SCI_GETXOFFSET) != 0) {
+        send(SCI_SETXOFFSET, 0);
+    }
     updateLineNumberWidth();
+    if (timing) {
+        timing->insertionMs += insertion;
+        timing->otherMessagesMs += Milliseconds(Clock::now() - started).count() - insertion;
+    }
 }
 
 std::string ScintillaAdapter::getText() const {
@@ -76,6 +97,8 @@ size_t ScintillaAdapter::getLength() const {
 }
 
 void ScintillaAdapter::setLineNumbers(bool show) {
+    lineNumbersVisible_ = show;
+    cachedDigits_ = -1;
     if (!show) {
         send(SCI_SETMARGINWIDTHN, 0, 0);
         return;
@@ -84,6 +107,9 @@ void ScintillaAdapter::setLineNumbers(bool show) {
 }
 
 void ScintillaAdapter::updateLineNumberWidth() {
+    if (!lineNumbersVisible_) {
+        return;
+    }
     const sptr_t lines = send(SCI_GETLINECOUNT);
     int digits = 1;
     sptr_t count = lines;
@@ -121,6 +147,7 @@ void ScintillaAdapter::setFont(const std::string& fontName, int sizePt) {
     send(SCI_STYLESETSIZE, STYLE_DEFAULT, sizePt);
     send(SCI_STYLESETFONT, STYLE_LINENUMBER, reinterpret_cast<sptr_t>(fontName.c_str()));
     send(SCI_STYLESETSIZE, STYLE_LINENUMBER, sizePt);
+    cachedDigits_ = -1;
     updateLineNumberWidth();
 }
 

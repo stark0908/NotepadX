@@ -80,7 +80,88 @@ TEST_F(EditorTest, SealUndoActionCreatesAtomicSteps) {
     EXPECT_EQ(ed.adapter().getText(), "hello world");
 }
 
+TEST_F(EditorTest, ReplaceDocumentTextPreservesEarlierEditsAndSavePoint) {
+    Editor ed;
+    ed.adapter().setText("foo foo");
+    ed.adapter().send(SCI_APPENDTEXT, 1, reinterpret_cast<sptr_t>("!"));
+    ASSERT_TRUE(ed.isModified());
+
+    ed.replaceDocumentText("bar bar!");
+    EXPECT_EQ(ed.adapter().getText(), "bar bar!");
+    EXPECT_TRUE(ed.isModified());
+
+    ed.undo();
+    EXPECT_EQ(ed.adapter().getText(), "foo foo!");
+    EXPECT_TRUE(ed.isModified());
+    ed.undo();
+    EXPECT_EQ(ed.adapter().getText(), "foo foo");
+    EXPECT_FALSE(ed.isModified());
+
+    ed.redo();
+    ed.redo();
+    EXPECT_EQ(ed.adapter().getText(), "bar bar!");
+    EXPECT_TRUE(ed.isModified());
+}
+
+TEST_F(EditorTest, ReplacingSavedTextWithEmptyTextIsUndoable) {
+    Editor ed;
+    ed.adapter().setText("foo");
+    ed.replaceDocumentText("");
+    EXPECT_EQ(ed.adapter().getText(), "");
+    EXPECT_TRUE(ed.isModified());
+
+    ed.undo();
+    EXPECT_EQ(ed.adapter().getText(), "foo");
+    EXPECT_FALSE(ed.isModified());
+}
+
+TEST_F(EditorTest, LoadingTextResetsCaretViewportAndUndoHistory) {
+    Editor ed;
+    auto& adapter = ed.adapter();
+    const std::string manyLines(120, '\n');
+    adapter.setText(manyLines);
+    adapter.setCurrentPos(adapter.getLength());
+    adapter.setFirstVisibleLine(50);
+    ASSERT_GT(adapter.getCurrentPos(), 0);
+
+    const std::string replacement{"A\0B\n", 4};
+    adapter.setText(replacement);
+    EXPECT_EQ(adapter.getText(), replacement);
+    EXPECT_EQ(adapter.getCurrentPos(), 0);
+    EXPECT_EQ(adapter.send(SCI_GETANCHOR), 0);
+    EXPECT_EQ(adapter.getFirstVisibleLine(), 0);
+    EXPECT_FALSE(adapter.canUndo());
+    EXPECT_FALSE(ed.isModified());
+}
+
+TEST_F(EditorTest, StaleSaveCompletionDoesNotCleanOldUndoSavePoint) {
+    Editor ed;
+    ed.adapter().setText("original");
+    ed.replaceDocumentText("edited");
+    ed.markSavePointStale();
+    ed.undo();
+    EXPECT_EQ(ed.adapter().getText(), "original");
+    EXPECT_TRUE(ed.isModified());
+    ed.setSavePoint();
+    EXPECT_FALSE(ed.isModified());
+}
+
+TEST_F(EditorTest, LineNumberVisibilitySurvivesLineCountChanges) {
+    Editor ed;
+    const auto width = [&] { return ed.adapter().send(SCI_GETMARGINWIDTHN, 0); };
+    EXPECT_GT(width(), 0);
+    ed.adapter().setLineNumbers(false);
+    EXPECT_EQ(width(), 0);
+    ed.adapter().setText(std::string(120, '\n'));
+    EXPECT_EQ(width(), 0);
+    ed.adapter().setLineNumbers(true);
+    EXPECT_GT(width(), 0);
+    ed.adapter().setLineNumbers(false);
+    ed.adapter().setLineNumbers(true);
+    EXPECT_GT(width(), 0);
+}
+
 TEST(AutosaveTest, DefaultDelayIs500ms) {
-    Autosave autosave([](const std::string&) {});
+    Autosave autosave([](const std::string&) { return true; });
     EXPECT_EQ(autosave.delayMs(), 500);
 }

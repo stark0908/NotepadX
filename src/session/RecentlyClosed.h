@@ -17,6 +17,7 @@ struct ClosedTabEntry {
     int64_t scrollLine{0};
     std::string content;
     int64_t closedTimestamp{0};
+    std::string bodyFile;
 };
 
 class RecentlyClosed {
@@ -33,6 +34,9 @@ public:
     RecentlyClosed& operator=(RecentlyClosed&&) noexcept = default;
 
     void push(ClosedTabEntry entry);
+    bool archive(ClosedTabEntry entry, const std::filesystem::path& filePath);
+    bool remove(const std::string& id, const std::filesystem::path& filePath);
+    [[nodiscard]] std::optional<ClosedTabEntry> latest() const;
     std::optional<ClosedTabEntry> popLatest();
 
     [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
@@ -42,12 +46,15 @@ public:
 
     [[nodiscard]] const std::deque<ClosedTabEntry>& entries() const noexcept { return entries_; }
 
-    bool saveToFile(const std::filesystem::path& filePath) const;
+    bool saveToFile(const std::filesystem::path& filePath);
     bool loadFromFile(const std::filesystem::path& filePath);
 
 private:
+    void removeBody(const ClosedTabEntry& entry) const;
+
     size_t maxEntries_{kMaxEntries};
     std::deque<ClosedTabEntry> entries_; // front is most recent, back is oldest
+    std::filesystem::path historyPath_;
 };
 
 } // namespace notepadx

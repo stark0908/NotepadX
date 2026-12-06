@@ -120,3 +120,23 @@ TEST(DocumentManagerTest, DuplicateFileNameDisambiguation) {
     ptrA->setModified(true);
     EXPECT_EQ(mgr.displayName(ptrA), "• main.cpp (projectA)");
 }
+
+TEST(DocumentManagerTest, RenameAndCloseUpdateIdentityAndTitleCollisions) {
+    DocumentManager mgr;
+    auto* first = mgr.addDocument(std::make_unique<Document>("a", "", "/a/notes.txt"));
+    auto* second = mgr.createUntitled();
+    mgr.setDocumentPath(*second, "/b/notes.txt");
+    EXPECT_EQ(mgr.findByPath("/b/notes.txt"), second);
+    EXPECT_EQ(mgr.displayName(first), "notes.txt (a)");
+    EXPECT_EQ(mgr.displayName(second), "notes.txt (b)");
+    EXPECT_EQ(mgr.createUntitledDocument()->title(), "Untitled 1");
+
+    mgr.setDocumentPath(*second, "/b/other.txt");
+    EXPECT_EQ(mgr.findByPath("/b/notes.txt"), nullptr);
+    EXPECT_EQ(mgr.displayName(first), "notes.txt");
+
+    const auto id = second->id();
+    ASSERT_TRUE(mgr.removeDocument(id));
+    EXPECT_EQ(mgr.findById(id), nullptr);
+    EXPECT_EQ(mgr.findByPath("/b/other.txt"), nullptr);
+}

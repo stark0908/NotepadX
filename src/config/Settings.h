@@ -18,7 +18,7 @@ public:
     Settings(Settings&&) noexcept = default;
     Settings& operator=(Settings&&) noexcept = default;
 
-    [[nodiscard]] const std::string& fontName() const noexcept { return config_.fontName; }
+    [[nodiscard]] const std::string& fontName() const { return editorConfig().fontName; }
     void setFontName(std::string font) { config_.fontName = std::move(font); }
 
     [[nodiscard]] int fontSizePt() const noexcept { return config_.fontSizePt; }
@@ -44,10 +44,10 @@ public:
     [[nodiscard]] bool isDarkTheme() const noexcept { return theme_ == "dark"; }
 
     [[nodiscard]] const std::vector<std::string>& recentFiles() const noexcept { return recentFiles_; }
-    void addRecentFile(const std::string& path);
+    bool addRecentFile(const std::string& path);
     void clearRecentFiles() noexcept { recentFiles_.clear(); }
 
-    [[nodiscard]] const EditorConfig& editorConfig() const noexcept { return config_; }
+    [[nodiscard]] const EditorConfig& editorConfig() const;
 
     bool saveToFile(const std::filesystem::path& filePath = defaultSettingsFile()) const;
     bool loadFromFile(const std::filesystem::path& filePath = defaultSettingsFile());
@@ -55,7 +55,7 @@ public:
     static std::filesystem::path defaultSettingsFile();
 
 private:
-    EditorConfig config_;
+    mutable EditorConfig config_;
     std::string theme_{"dark"}; // "dark" or "light"
     std::vector<std::string> recentFiles_;
 };
