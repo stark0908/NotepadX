@@ -2289,6 +2289,7 @@ void MainWindow::setupMenuBar() {
 
     cbs.onToggleWordWrap = [this]() { toggleWordWrap(); };
     cbs.onToggleLineNumbers = [this]() { toggleLineNumbers(); };
+    cbs.onToggleRuledLines = [this]() { toggleRuledLines(); };
     cbs.onZoomIn = [this]() { zoomIn(); };
     cbs.onZoomOut = [this]() { zoomOut(); };
     cbs.onResetZoom = [this]() { resetZoom(); };
@@ -2354,6 +2355,14 @@ void MainWindow::toggleLineNumbers() {
     scheduleSettingsSave();
     for (auto& [id, ed] : editors_) {
         ed->adapter().setLineNumbers(settings_.showLineNumbers());
+    }
+}
+
+void MainWindow::toggleRuledLines() {
+    settings_.setRuledLines(!settings_.ruledLines());
+    scheduleSettingsSave();
+    for (auto& [id, ed] : editors_) {
+        ed->adapter().setRuledLines(settings_.ruledLines());
     }
 }
 

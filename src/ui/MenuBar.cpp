@@ -117,6 +117,7 @@ void MenuBar::buildMenus(const std::vector<std::string>& languages) {
 
     gtk_menu_shell_append(GTK_MENU_SHELL(viewMenu), createMenuItem("Toggle Word Wrap", "Alt+Z", cbs_.onToggleWordWrap));
     gtk_menu_shell_append(GTK_MENU_SHELL(viewMenu), createMenuItem("Toggle Line Numbers", "", cbs_.onToggleLineNumbers));
+    gtk_menu_shell_append(GTK_MENU_SHELL(viewMenu), createMenuItem("Toggle Ruled Lines", "", cbs_.onToggleRuledLines));
     addSep(viewMenu);
     gtk_menu_shell_append(GTK_MENU_SHELL(viewMenu), createMenuItem("Zoom In", "Ctrl++", cbs_.onZoomIn));
     gtk_menu_shell_append(GTK_MENU_SHELL(viewMenu), createMenuItem("Zoom Out", "Ctrl+-", cbs_.onZoomOut));

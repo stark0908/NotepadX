@@ -12,6 +12,7 @@ struct EditorConfig {
     bool useTabs{false};
     bool showLineNumbers{true};
     bool wordWrap{false};
+    bool ruledLines{false};
     int eolMode{2}; // SC_EOL_LF
 
     static std::string detectBestFont();

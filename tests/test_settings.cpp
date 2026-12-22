@@ -30,6 +30,7 @@ TEST_F(SettingsTest, DefaultValuesValid) {
     EXPECT_FALSE(s.useTabs());
     EXPECT_TRUE(s.showLineNumbers());
     EXPECT_FALSE(s.wordWrap());
+    EXPECT_FALSE(s.ruledLines());
     EXPECT_EQ(s.theme(), "dark");
     EXPECT_TRUE(s.isDarkTheme());
 }
@@ -44,6 +45,7 @@ TEST_F(SettingsTest, SaveAndLoadRoundTrip) {
     s1.setUseTabs(true);
     s1.setShowLineNumbers(false);
     s1.setWordWrap(true);
+    s1.setRuledLines(true);
     s1.setTheme("light");
 
     EXPECT_TRUE(s1.saveToFile(file));
@@ -58,6 +60,7 @@ TEST_F(SettingsTest, SaveAndLoadRoundTrip) {
     EXPECT_TRUE(s2.useTabs());
     EXPECT_FALSE(s2.showLineNumbers());
     EXPECT_TRUE(s2.wordWrap());
+    EXPECT_TRUE(s2.ruledLines());
     EXPECT_EQ(s2.theme(), "light");
     EXPECT_FALSE(s2.isDarkTheme());
 }

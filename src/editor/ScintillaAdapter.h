@@ -39,6 +39,7 @@ public:
     void setLineNumbers(bool show);
     void updateLineNumberWidth();
     void setWordWrap(bool enable);
+    void setRuledLines(bool show);
     void setTabWidth(int spaces);
     void setUseTabs(bool useTabs);
     void setFont(const std::string& fontName, int sizePt);
@@ -57,9 +58,12 @@ public:
     void setNotificationCallback(NotificationCallback cb);
 
 private:
+    static gboolean onDrawRuledLines(GtkWidget* widget, cairo_t* cr, gpointer userData);
     static void onNotification(GtkWidget* widget, gint id, SCNotification* scn, gpointer userData);
 
     GtkWidget* widget_{nullptr};
+    GtkWidget* textArea_{nullptr}; // Scintilla's internal drawing area, owned by widget_
+    gulong ruledLinesHandler_{0};
     NotificationCallback notificationCb_{nullptr};
     bool lineNumbersVisible_{false};
     int cachedDigits_{-1};

@@ -12,7 +12,14 @@ ScintillaAdapter::ScintillaAdapter()
     g_signal_connect(widget_, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer userData) {
         auto* self = static_cast<ScintillaAdapter*>(userData);
         self->widget_ = nullptr;
+        self->textArea_ = nullptr;
+        self->ruledLinesHandler_ = 0;
     }), this);
+    gtk_container_forall(GTK_CONTAINER(widget_), +[](GtkWidget* child, gpointer userData) {
+        if (GTK_IS_DRAWING_AREA(child)) {
+            static_cast<ScintillaAdapter*>(userData)->textArea_ = child;
+        }
+    }, this);
 
     send(SCI_SETCODEPAGE, SC_CP_UTF8);
     send(SCI_SETMARGINTYPEN, 0, SC_MARGIN_NUMBER);
@@ -37,6 +44,7 @@ ScintillaAdapter::ScintillaAdapter()
 
 ScintillaAdapter::~ScintillaAdapter() {
     if (widget_) {
+        setRuledLines(false);
         g_signal_handlers_disconnect_by_data(widget_, this);
         if (g_object_is_floating(widget_)) {
             g_object_ref_sink(widget_);
@@ -134,6 +142,62 @@ void ScintillaAdapter::setWordWrap(bool enable) {
     send(SCI_SETWRAPMODE, enable ? SC_WRAP_WORD : SC_WRAP_NONE);
 }
 
+void ScintillaAdapter::setRuledLines(bool show) {
+    if (!textArea_ || show == (ruledLinesHandler_ != 0)) {
+        return;
+    }
+    if (show) {
+        // Runs after Scintilla has painted the text, so no vendored code needs patching.
+        ruledLinesHandler_ = g_signal_connect_after(textArea_, "draw", G_CALLBACK(onDrawRuledLines), this);
+    } else {
+        g_signal_handler_disconnect(textArea_, ruledLinesHandler_);
+        ruledLinesHandler_ = 0;
+    }
+    gtk_widget_queue_draw(textArea_);
+}
+
+gboolean ScintillaAdapter::onDrawRuledLines(GtkWidget* /*widget*/, cairo_t* cr, gpointer userData) {
+    // Faint enough to guide the eye without competing with the text.
+    constexpr double kRuleOpacity = 0.06;
+
+    const auto* self = static_cast<const ScintillaAdapter*>(userData);
+    GdkRectangle clip;
+    if (!self->widget_ || !gdk_cairo_get_clip_rectangle(cr, &clip)) {
+        return FALSE;
+    }
+    const sptr_t rowHeight = self->send(SCI_TEXTHEIGHT);
+    if (rowHeight <= 0) {
+        return FALSE;
+    }
+
+    // Keep the gutter clean: rules start where the text does.
+    sptr_t textLeft = self->send(SCI_GETMARGINLEFT);
+    const sptr_t margins = self->send(SCI_GETMARGINS);
+    for (sptr_t i = 0; i < margins; ++i) {
+        textLeft += self->send(SCI_GETMARGINWIDTHN, static_cast<uptr_t>(i));
+    }
+    const sptr_t left = std::max<sptr_t>(textLeft, clip.x);
+    const sptr_t right = clip.x + clip.width;
+    if (left >= right) {
+        return FALSE;
+    }
+
+    // One rule per displayed row (wrapped rows included), carried on down the empty page like notebook paper.
+    const sptr_t firstRow = std::max<sptr_t>(clip.y, 0) / rowHeight;
+    const sptr_t endRow = (clip.y + clip.height + rowHeight - 1) / rowHeight;
+    for (sptr_t row = firstRow; row < endRow; ++row) {
+        cairo_rectangle(cr, static_cast<double>(left), static_cast<double>((row + 1) * rowHeight - 1),
+                        static_cast<double>(right - left), 1.0);
+    }
+
+    // Derived from the text colour, so rules follow the light and dark themes.
+    const sptr_t fore = self->send(SCI_STYLEGETFORE, STYLE_DEFAULT);
+    cairo_set_source_rgba(cr, (fore & 0xFF) / 255.0, ((fore >> 8) & 0xFF) / 255.0,
+                          ((fore >> 16) & 0xFF) / 255.0, kRuleOpacity);
+    cairo_fill(cr);
+    return FALSE;
+}
+
 void ScintillaAdapter::setTabWidth(int spaces) {
     send(SCI_SETTABWIDTH, spaces);
 }
@@ -207,6 +271,10 @@ void ScintillaAdapter::onNotification([[maybe_unused]] GtkWidget* widget,
         if (scn->modificationType & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT)) {
             self->updateLineNumberWidth();
         }
+    } else if (scn->nmhdr.code == SCN_ZOOM) {
+        // Same digit count, but the digits themselves changed size.
+        self->cachedDigits_ = -1;
+        self->updateLineNumberWidth();
     }
 
     if (self->notificationCb_) {

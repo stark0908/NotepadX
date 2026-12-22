@@ -43,6 +43,7 @@ public:
 
         std::function<void()> onToggleWordWrap;
         std::function<void()> onToggleLineNumbers;
+        std::function<void()> onToggleRuledLines;
         std::function<void()> onZoomIn;
         std::function<void()> onZoomOut;
         std::function<void()> onResetZoom;
