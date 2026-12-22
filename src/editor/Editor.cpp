@@ -12,6 +12,7 @@ Editor::Editor(const EditorConfig& config)
     adapter_.setFont(config_.fontName, config_.fontSizePt);
     adapter_.setLineNumbers(config_.showLineNumbers);
     adapter_.setWordWrap(config_.wordWrap);
+    adapter_.setRuledLines(config_.ruledLines);
     adapter_.setTabWidth(config_.tabWidth);
     adapter_.setUseTabs(config_.useTabs);
     adapter_.setEolMode(config_.eolMode);
@@ -30,6 +31,9 @@ void Editor::applyConfig(const EditorConfig& config) {
     }
     if (config_.wordWrap != config.wordWrap) {
         adapter_.setWordWrap(config.wordWrap);
+    }
+    if (config_.ruledLines != config.ruledLines) {
+        adapter_.setRuledLines(config.ruledLines);
     }
     if (config_.tabWidth != config.tabWidth) {
         adapter_.setTabWidth(config.tabWidth);

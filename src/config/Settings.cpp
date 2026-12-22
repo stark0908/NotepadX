@@ -56,6 +56,7 @@ bool Settings::saveToFile(const std::filesystem::path& filePath) const {
         {"useTabs", config_.useTabs},
         {"showLineNumbers", config_.showLineNumbers},
         {"wordWrap", config_.wordWrap},
+        {"ruledLines", config_.ruledLines},
         {"eolMode", config_.eolMode},
         {"theme", theme_},
         {"recentFiles", recentFiles_}
@@ -87,6 +88,7 @@ bool Settings::loadFromFile(const std::filesystem::path& filePath) {
         config_.useTabs = j.value("useTabs", config_.useTabs);
         config_.showLineNumbers = j.value("showLineNumbers", config_.showLineNumbers);
         config_.wordWrap = j.value("wordWrap", config_.wordWrap);
+        config_.ruledLines = j.value("ruledLines", config_.ruledLines);
         config_.eolMode = j.value("eolMode", config_.eolMode);
         theme_ = j.value("theme", theme_);
         if (j.contains("recentFiles") && j["recentFiles"].is_array()) {

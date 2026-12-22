@@ -161,6 +161,89 @@ TEST_F(EditorTest, LineNumberVisibilitySurvivesLineCountChanges) {
     EXPECT_GT(width(), 0);
 }
 
+TEST_F(EditorTest, LineNumberMarginFollowsZoom) {
+    Editor ed;
+    ed.adapter().setText(std::string(9, '\n'));
+    const auto width = [&] { return ed.adapter().send(SCI_GETMARGINWIDTHN, 0); };
+    const auto needed = [&] {
+        return ed.adapter().send(SCI_TEXTWIDTH, STYLE_LINENUMBER, reinterpret_cast<sptr_t>("10"));
+    };
+    const sptr_t normal = width();
+    for (int i = 0; i < 6; ++i) {
+        ed.adapter().send(SCI_ZOOMIN);
+    }
+    EXPECT_GT(width(), normal);
+    EXPECT_GE(width(), needed());
+    ed.adapter().send(SCI_SETZOOM, 0);
+    EXPECT_EQ(width(), normal);
+    ed.adapter().setLineNumbers(false);
+    ed.adapter().send(SCI_ZOOMIN);
+    EXPECT_EQ(width(), 0);
+}
+
+TEST_F(EditorTest, RuledLinesDrawBeneathEveryRowDownThePage) {
+    Editor ed;
+    ed.adapter().setWordWrap(true);
+    ed.adapter().send(SCI_SETCARETSTYLE, CARETSTYLE_INVISIBLE);
+    std::string text;
+    for (int i = 0; i < 60; ++i) {
+        text += "word ";
+    }
+    ed.adapter().setText(text + "\nlast");
+
+    GtkWidget* window = gtk_offscreen_window_new();
+    gtk_window_set_default_size(GTK_WINDOW(window), 400, 600);
+    gtk_container_add(GTK_CONTAINER(window), ed.adapter().widget());
+    gtk_widget_show_all(window);
+
+    const auto render = [&] {
+        for (int i = 0; i < 1000 && gtk_events_pending(); ++i) {
+            gtk_main_iteration_do(FALSE);
+        }
+        // GTK refuses to draw a widget whose layout is still pending.
+        GtkRequisition natural;
+        gtk_widget_get_preferred_size(ed.adapter().widget(), nullptr, &natural);
+        GtkAllocation area{0, 0, 400, 600};
+        gtk_widget_size_allocate(ed.adapter().widget(), &area);
+        cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 400, 600);
+        cairo_t* cr = cairo_create(surface);
+        gtk_widget_draw(ed.adapter().widget(), cr);
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        return surface;
+    };
+    const auto pixel = [](cairo_surface_t* surface, sptr_t x, sptr_t y) {
+        const auto* row = cairo_image_surface_get_data(surface) + y * cairo_image_surface_get_stride(surface);
+        return reinterpret_cast<const guint32*>(row)[x];
+    };
+
+    cairo_surface_t* plain = render();
+    ed.adapter().setRuledLines(true);
+    cairo_surface_t* ruled = render();
+    ed.adapter().setRuledLines(false);
+    cairo_surface_t* restored = render();
+
+    const sptr_t height = ed.adapter().send(SCI_TEXTHEIGHT);
+    const sptr_t rows = ed.adapter().send(SCI_WRAPCOUNT, 0) + 1;
+    const sptr_t gutter = ed.adapter().send(SCI_GETMARGINWIDTHN, 0);
+    const sptr_t x = gutter + 20;
+    ASSERT_NE(pixel(plain, x, 599), 0u) << "nothing was rendered";
+    ASSERT_NE(pixel(ruled, x, 599), 0u) << "nothing was rendered";
+    EXPECT_GT(rows, 2); // the first line really wrapped
+    ASSERT_LT((rows + 1) * height, 600);
+    for (sptr_t row = 0; (row + 1) * height <= 600; ++row) { // continues past the last text row
+        const sptr_t y = (row + 1) * height - 1;
+        EXPECT_NE(pixel(plain, x, y), pixel(ruled, x, y)) << "row " << row;
+        EXPECT_EQ(pixel(plain, gutter / 2, y), pixel(ruled, gutter / 2, y)) << "gutter, row " << row;
+        EXPECT_EQ(pixel(plain, x, y), pixel(restored, x, y)) << "restored, row " << row;
+    }
+
+    cairo_surface_destroy(plain);
+    cairo_surface_destroy(ruled);
+    cairo_surface_destroy(restored);
+    gtk_widget_destroy(window);
+}
+
 TEST(AutosaveTest, DefaultDelayIs500ms) {
     Autosave autosave([](const std::string&) { return true; });
     EXPECT_EQ(autosave.delayMs(), 500);

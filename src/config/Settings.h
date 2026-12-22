@@ -36,6 +36,9 @@ public:
     [[nodiscard]] bool wordWrap() const noexcept { return config_.wordWrap; }
     void setWordWrap(bool wrap) noexcept { config_.wordWrap = wrap; }
 
+    [[nodiscard]] bool ruledLines() const noexcept { return config_.ruledLines; }
+    void setRuledLines(bool show) noexcept { config_.ruledLines = show; }
+
     [[nodiscard]] int eolMode() const noexcept { return config_.eolMode; }
     void setEolMode(int mode) noexcept { config_.eolMode = mode; }
 

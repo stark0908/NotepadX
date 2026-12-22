@@ -99,6 +99,7 @@ public:
 
     void toggleWordWrap();
     void toggleLineNumbers();
+    void toggleRuledLines();
     void zoomIn();
     void zoomOut();
     void resetZoom();
